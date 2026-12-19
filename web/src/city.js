@@ -68,8 +68,9 @@ function tint(seed, roof) {
   const h = (seed * 2654435761 % 1000) / 1000;
   const h2 = (seed * 40503 % 1000) / 1000;
   if (roof) {
-    const v = 0.30 + h * 0.10;
-    return [v * 1.02, v * 0.94, v * 0.88];
+    // 壁より暗く、棟ごとにばらつく暖灰。夕日を受ける面として壁と区別する
+    const v = 0.34 + h * 0.15;
+    return [v * 1.04, v * 0.96, v * 0.88];
   }
   const v = 0.62 + h * 0.20;
   return [v * (1.0 + h2 * 0.05), v * 0.94, v * (0.86 - h2 * 0.05)];
@@ -77,6 +78,7 @@ function tint(seed, roof) {
 
 function buildBuildings(buildings) {
   const pos = [], nor = [], col = [], uvw = [], seedA = [], wallA = [];
+  let roofTris = 0, roofFallbacks = 0;
   const push = (x, y, z, nx, ny, nz, c, u, v, seed, wall) => {
     pos.push(x, y, z); nor.push(nx, ny, nz); col.push(...c);
     uvw.push(u, v); seedA.push(seed / 255); wallA.push(wall);
@@ -84,7 +86,7 @@ function buildBuildings(buildings) {
   for (const b of buildings) {
     let pts = b.pts;
     if (signedArea(pts) < 0) pts = [...pts].reverse(); // CCW in xy
-    const bottom = Math.min(b.base, -2.5);
+    const bottom = Math.min(b.base, -3.2); // 地面(-2.6)より下まで壁を伸ばし隙間をなくす
     const top = Math.max(b.top, bottom + 2);
     const cw = tint(b.seed, false), cr = tint(b.seed, true);
     let u = (b.seed % 37) * 1.7;
@@ -105,16 +107,25 @@ function buildBuildings(buildings) {
       push(...D, nx, 0, nz, cw, u, top, b.seed, 1);
       u += len;
     }
-    // roof (concave-safe triangulation)
+    // roof cap (concave-safe earcut triangulation of the footprint)
     const contour = pts.map(([x, y]) => new THREE.Vector2(x, y));
     let tris = [];
     try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch { tris = []; }
+    if (!tris.length && pts.length >= 3) {
+      // earcutが失敗した棟も天井なしにしない（重心ファンで塞ぐ）
+      roofFallbacks++;
+      tris = pts.map((_, i) => [0, i, (i + 1) % pts.length]).slice(1, -1);
+    }
     for (const t of tris) {
-      // CCW in xy -> normal +y in three when wound (a, c, b) after z flip
-      for (const idx of [t[0], t[2], t[1]]) {
+      // pts are CCW in (east, north); three z=-north is a reflection, so
+      // keeping earcut order (a, b, c) yields geometric normal +y (up).
+      // Reversing it made normals point down and roofs were backface-culled
+      // from above — buildings looked like hollow facades (user report).
+      for (const idx of [t[0], t[1], t[2]]) {
         const [x, y] = pts[idx];
-        push(x, top, -y, 0, 1, 0, cr, 0, top, b.seed, 0);
+        push(x, top, -y, 0, 1, 0, cr, x, y, b.seed, 0);
       }
+      roofTris++;
     }
   }
   const g = new THREE.BufferGeometry();
@@ -124,6 +135,7 @@ function buildBuildings(buildings) {
   g.setAttribute("aUvW", new THREE.Float32BufferAttribute(uvw, 2));
   g.setAttribute("aSeed", new THREE.Float32BufferAttribute(seedA, 1));
   g.setAttribute("aWall", new THREE.Float32BufferAttribute(wallA, 1));
+  g.userData = { roofTris, roofFallbacks };
   return g;
 }
 
@@ -136,7 +148,8 @@ function buildRoads(roads) {
     let tris = [];
     try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch { tris = []; }
     for (const t of tris) {
-      for (const idx of [t[0], t[2], t[1]]) {
+      // same winding rule as roofs: earcut order -> normal +y in three
+      for (const idx of [t[0], t[1], t[2]]) {
         const [x, y] = pts[idx];
         pos.push(x, 0.12, -y);
       }
@@ -264,9 +277,18 @@ export async function createScene(canvas) {
              * (0.22 + uNight * 1.5);
            // unlit glass slightly darker than facade
            diffuseColor.rgb *= 1.0 - win * (1.0 - lit) * (0.10 - uNight * 0.03);
+         }
+         if (vWall < 0.5) {
+           // 屋根: 世界座標の斑で均一な板に見えないようにする
+           float m = hbHash(floor(vUvW / 3.1) + vSeed * 41.0);
+           float m2 = hbHash(floor(vUvW / 11.7) + vSeed * 13.0);
+           diffuseColor.rgb *= 0.90 + m * 0.14 + m2 * 0.08;
          }`);
   };
-  const city = new THREE.Mesh(buildBuildings(buildings), cityMat);
+  const cityGeo = buildBuildings(buildings);
+  canvas.dataset.roofTris = String(cityGeo.userData.roofTris);
+  canvas.dataset.roofFallbacks = String(cityGeo.userData.roofFallbacks);
+  const city = new THREE.Mesh(cityGeo, cityMat);
   city.castShadow = true;
   city.receiveShadow = true;
   scene.add(city);
@@ -296,7 +318,7 @@ export async function createScene(canvas) {
   const roadMesh = new THREE.Mesh(
     buildRoads(roads),
     new THREE.MeshLambertMaterial({
-      color: 0xcdb79c, emissive: 0x2b2118, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1,
+      color: 0xcdb79c, emissive: 0x2b2118, polygonOffset: true, polygonOffsetFactor: -1,
     }));
   roadMesh.receiveShadow = true;
   scene.add(roadMesh);
