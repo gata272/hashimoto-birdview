@@ -1,0 +1,92 @@
+/* 橋本・南口。ガラス質感は Glisse 部品が担う（CSS近似はしない）。 */
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #c99a76;
+}
+
+.hb-app {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hb-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.hb-canvas:active { cursor: grabbing; }
+
+.hb-head {
+  position: absolute;
+  top: calc(20px + env(safe-area-inset-top));
+  left: 24px;
+  pointer-events: none;
+  color: rgba(58, 40, 30, 0.85);
+  transition: color 0.8s ease;
+}
+.hb-night .hb-head { color: rgba(226, 232, 245, 0.9); }
+.hb-head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+.hb-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  opacity: 0.65;
+  transition: opacity 0.8s ease;
+}
+.hb-hint-gone { opacity: 0; }
+
+.hb-credit {
+  position: absolute;
+  left: 14px;
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: rgba(58, 40, 30, 0.55);
+  pointer-events: none;
+  transition: color 0.8s ease;
+}
+.hb-night .hb-credit { color: rgba(210, 218, 235, 0.5); }
+
+.hb-bar-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.hb-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+  border-radius: 999px;
+}
+.hb-bar .lg-button { min-width: 92px; }
+
+@media (max-width: 340px) {
+  .hb-bar { padding: 6px; }
+  .hb-bar .lg-button { min-width: 80px; font-size: 13.5px; }
+  .hb-head { left: 18px; }
+  .hb-credit { font-size: 9px; max-width: 46vw; }
+}
