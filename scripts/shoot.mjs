@@ -1,4 +1,5 @@
-// Headless evidence: initial / after drag / night / 320px. Serves repo root.
+// Headless evidence: initial / high oblique (roofs+boundary) / settings /
+// fog none vs thick / night / 320px. Serves repo root.
 import puppeteer from "../web/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js";
 import http from "node:http";
 import fs from "node:fs";
@@ -29,56 +30,86 @@ const page = await browser.newPage();
 const errors = [];
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (name) => page.screenshot({ path: path.join(root, "evidence", name) });
+async function tapLabel(label) {
+  const btns = await page.$$("button");
+  for (const b of btns) {
+    if ((await b.evaluate((el) => el.getAttribute("aria-label"))) === label) {
+      await b.tap(); return true;
+    }
+  }
+  return false;
+}
+async function tapText(text) {
+  return page.evaluate((t) => {
+    const els = [...document.querySelectorAll("button, [role=radio], [role=tab], label, span, div")];
+    const el = els.filter((e) => e.textContent.trim() === t)
+      .sort((a, b) => a.children.length - b.children.length)[0];
+    if (!el) return false;
+    (el.closest("button") || el).click();
+    return true;
+  }, text);
+}
+
+await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
 await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded", timeout: 180000 });
-await new Promise((r) => setTimeout(r, 3500));
-await page.screenshot({ path: path.join(root, "evidence/site_390.png") });
-console.log("roof stats:", await page.evaluate(() => {
+await sleep(4500);
+await shot("site_390.png");
+console.log("scene stats:", await page.evaluate(() => {
   const c = document.querySelector("canvas");
-  return { roofTris: c?.dataset.roofTris, roofFallbacks: c?.dataset.roofFallbacks };
+  return { buildings: c?.dataset.buildings, triangles: c?.dataset.triangles,
+           roofTris: c?.dataset.roofTris, roofFallbacks: c?.dataset.roofFallbacks };
 }));
 
-// drag down: raise camera to a higher oblique, roofs must read as solid caps
+// drag down: higher oblique — roofs solid, data boundary must not show
 await page.touchscreen.touchStart(200, 300);
 for (let i = 1; i <= 14; i++) {
   await page.touchscreen.touchMove(200, 300 + i * 16);
-  await new Promise((r) => setTimeout(r, 40));
+  await sleep(40);
 }
 await page.touchscreen.touchEnd();
-await new Promise((r) => setTimeout(r, 1600));
-await page.screenshot({ path: path.join(root, "evidence/site_390_roof.png") });
+await sleep(1600);
+await shot("site_390_roof.png");
+await tapLabel("視点を戻す");
+await sleep(900);
 
-// back to home view for the drag evidence
-const homeBtns = await page.$$("button");
-for (const b of homeBtns) {
-  const label = await b.evaluate((el) => el.getAttribute("aria-label"));
-  if (label === "視点を戻す") { await b.tap(); break; }
-}
-await new Promise((r) => setTimeout(r, 900));
+// settings sheet
+await tapLabel("設定を開く");
+await sleep(1400);
+await shot("site_390_settings.png");
 
-// drag left/up: orbit the viewpoint
-await page.touchscreen.touchStart(300, 420);
-for (let i = 1; i <= 12; i++) {
-  await page.touchscreen.touchMove(300 - i * 16, 420 - i * 7);
-  await new Promise((r) => setTimeout(r, 40));
-}
-await page.touchscreen.touchEnd();
-await new Promise((r) => setTimeout(r, 1600));
-await page.screenshot({ path: path.join(root, "evidence/site_390_drag.png") });
+// fog: none
+await tapText("なし");
+await sleep(600);
+await page.keyboard.press("Escape");
+await sleep(3400);
+await shot("site_390_fog_none.png");
 
-// night toggle
-const btns = await page.$$("button");
-for (const b of btns) {
-  const label = await b.evaluate((el) => el.getAttribute("aria-label"));
-  if (label === "夜にする") { await b.tap(); break; }
-}
-await new Promise((r) => setTimeout(r, 2600));
-await page.screenshot({ path: path.join(root, "evidence/site_390_night.png") });
+// fog: thick
+await tapLabel("設定を開く");
+await sleep(1100);
+await tapText("濃い");
+await sleep(600);
+await page.keyboard.press("Escape");
+await sleep(3400);
+await shot("site_390_fog_thick.png");
 
-await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+// back to standard, then night
+await tapLabel("設定を開く");
+await sleep(1100);
+await tapText("標準");
+await sleep(600);
+await page.keyboard.press("Escape");
+await sleep(1200);
+await tapLabel("夜にする");
+await sleep(2800);
+await shot("site_390_night.png");
+
+await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
 await page.reload({ waitUntil: "domcontentloaded", timeout: 180000 });
-await new Promise((r) => setTimeout(r, 3000));
-await page.screenshot({ path: path.join(root, "evidence/site_320.png") });
+await sleep(4000);
+await shot("site_320.png");
 
 console.log("console errors:", errors.length ? errors : "none");
 await browser.close();

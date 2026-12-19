@@ -52,18 +52,28 @@ html, body, #root {
 }
 .hb-hint-gone { opacity: 0; }
 
-.hb-credit {
-  position: absolute;
-  left: 14px;
-  bottom: calc(78px + env(safe-area-inset-bottom));
-  margin: 0;
-  font-size: 10px;
-  letter-spacing: 0.02em;
-  color: rgba(58, 40, 30, 0.55);
-  pointer-events: none;
-  transition: color 0.8s ease;
+.hb-sheet-body {
+  padding: 6px 22px calc(26px + env(safe-area-inset-bottom));
+  color: rgba(40, 32, 26, 0.92);
 }
-.hb-night .hb-credit { color: rgba(210, 218, 235, 0.5); }
+.hb-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hb-setting-label {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.hb-fog-seg { width: 100%; }
+.hb-credit {
+  margin: 26px 0 0;
+  font-size: 11px;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  color: rgba(40, 32, 26, 0.55);
+}
 
 .hb-bar-wrap {
   position: absolute;
@@ -82,11 +92,10 @@ html, body, #root {
   padding: 7px;
   border-radius: 999px;
 }
-.hb-bar .lg-button { min-width: 92px; }
+.hb-bar .lg-button { min-width: 84px; }
 
 @media (max-width: 340px) {
   .hb-bar { padding: 6px; }
-  .hb-bar .lg-button { min-width: 80px; font-size: 13.5px; }
+  .hb-bar .lg-button { min-width: 72px; font-size: 13.5px; }
   .hb-head { left: 18px; }
-  .hb-credit { font-size: 9px; max-width: 46vw; }
 }

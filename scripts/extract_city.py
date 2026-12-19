@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PLATEAU geometry JSON -> compact binary for the web scene.
 
-Subset: radius 1050 m around (0, -150) local meters (biased south of
-Hashimoto Station). Buildings: footprint (largest horizontal polygon of the
+Subset: radius 2400 m around Hashimoto Station (the whole extracted
+3x3-mesh area, 15,779 buildings). Far footprints are simplified harder. Buildings: footprint (largest horizontal polygon of the
 LOD1 solid) + base/top elevation. Roads: flat polygons.
 Quantization: decimeters in int16. Format (little-endian):
   magic 'HBV1', u32 nBuildings, u32 nRoads
@@ -15,7 +15,7 @@ import json, math, struct, os, hashlib
 SRC = os.path.expanduser(
     "~/workspace/repos/hashimoto-plateau-spike/data/hashimoto_geometry.json")
 DST = os.path.join(os.path.dirname(__file__), "..", "web", "public", "city.bin")
-CX, CY, R = 0.0, -150.0, 1050.0
+CX, CY, R = 0.0, 0.0, 2400.0
 Z0 = 138.5
 
 
@@ -28,7 +28,7 @@ def area(poly):
     return a / 2.0
 
 
-def simplify(pts, tol=0.35):
+def simplify(pts, tol=0.35, collinear=0.25):
     """Drop near-collinear / duplicate points."""
     out = []
     for p in pts:
@@ -47,7 +47,7 @@ def simplify(pts, tol=0.35):
             dx, dy = b[0] - a[0], b[1] - a[1]
             L = math.hypot(dx, dy) or 1e-9
             dist = abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / L
-            if dist < 0.25:
+            if dist < collinear:
                 changed = True
             else:
                 keep.append(p)
@@ -67,7 +67,9 @@ for b in d["buildings"]:
     foot = max(horiz, key=lambda p: abs(area(p)))
     if abs(area(foot)) < 4.0:
         continue
-    pts = simplify([(p[0], p[1]) for p in foot])
+    dist = math.hypot(b["c"][0] - CX, b["c"][1] - CY)
+    tol, col = (0.35, 0.25) if dist < 1200 else (0.9, 0.6)
+    pts = simplify([(p[0], p[1]) for p in foot], tol=tol, collinear=col)
     if len(pts) < 3 or len(pts) > 250:
         continue
     zs = [p[2] for poly in b["polys"] for p in poly]
@@ -84,7 +86,7 @@ for poly in d["roads"]:
     cy = sum(p[1] for p in poly) / len(poly)
     if math.hypot(cx - CX, cy - CY) > R:
         continue
-    pts = simplify([(p[0], p[1]) for p in poly], tol=0.5)
+    pts = simplify([(p[0], p[1]) for p in poly], tol=0.5, collinear=0.35)
     if 3 <= len(pts) <= 250 and abs(area(pts)) > 6.0:
         roads.append(pts)
 

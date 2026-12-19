@@ -16,6 +16,13 @@ const DUSK = {
   hemiSky: new THREE.Color(0x9db4cc), hemiGround: new THREE.Color(0x6b5546),
   hemiI: 1.35, exposure: 1.05,
 };
+// 霧の濃さ（設定画面で切替）。標準は従来の見え方そのまま。
+export const FOG_LEVELS = {
+  none:     { near: 9000, far: 20000 },
+  thin:     { near: 620,  far: 3300 },
+  standard: { near: 210,  far: 1350 },
+  thick:    { near: 85,   far: 620 },
+};
 const NIGHT = {
   fog: new THREE.Color(0x232b3f),
   sun: new THREE.Color(0x8fa8cc), sunI: 0.35,
@@ -203,9 +210,10 @@ export async function createScene(canvas) {
   renderer.toneMappingExposure = DUSK.exposure;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(DUSK.fog.clone(), 210, 1350);
+  scene.fog = new THREE.Fog(DUSK.fog.clone(),
+    FOG_LEVELS.standard.near, FOG_LEVELS.standard.far);
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 1, 6000);
+  const camera = new THREE.PerspectiveCamera(52, 1, 1, 14000);
   camera.position.copy(HOME.cam);
 
   const sunDir = new THREE.Vector3(-0.88, 0.16, 0.28).normalize(); // WNW, low
@@ -214,7 +222,7 @@ export async function createScene(canvas) {
     uSunDir: { value: sunDir },
   };
   const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(4200, 32, 16),
+    new THREE.SphereGeometry(9000, 32, 16),
     new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG,
       uniforms: skyUniforms, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -240,22 +248,30 @@ export async function createScene(canvas) {
   const { buildings, roads } = parseCity(buf);
 
   const nightUniform = { value: 0 };
+  // 地平線へ溶かす色（Lambert照明+ACES後で空の地平線に合うようHDR気味）
+  const FADE_DUSK = new THREE.Color(1.55, 0.84, 0.47);
+  const FADE_NIGHT = new THREE.Color(0.10, 0.12, 0.20);
+  const horizonFade = { value: FADE_DUSK.clone() };
   const cityMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   cityMat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = nightUniform;
+    sh.uniforms.uFadeColor = horizonFade;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>",
         `#include <common>
          attribute vec2 aUvW; attribute float aSeed; attribute float aWall;
-         varying vec2 vUvW; varying float vSeed; varying float vWall;`)
+         varying vec2 vUvW; varying float vSeed; varying float vWall;
+         varying vec3 vWorldPos;`)
       .replace("#include <begin_vertex>",
         `#include <begin_vertex>
-         vUvW = aUvW; vSeed = aSeed; vWall = aWall;`);
+         vUvW = aUvW; vSeed = aSeed; vWall = aWall;
+         vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>",
         `#include <common>
          varying vec2 vUvW; varying float vSeed; varying float vWall;
-         uniform float uNight;
+         varying vec3 vWorldPos;
+         uniform float uNight; uniform vec3 uFadeColor;
          float hbHash(vec2 p) {
            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
            p3 += dot(p3, p3.yzx + 33.33);
@@ -263,6 +279,9 @@ export async function createScene(canvas) {
          }`)
       .replace("#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
+         // データ端の建物は地平線色へ溶かす（霧なしでも境界を硬く見せない）
+         float edgeFade = smoothstep(1400.0, 2100.0, length(vWorldPos.xz));
+         diffuseColor.rgb = mix(diffuseColor.rgb, uFadeColor, edgeFade * 0.94);
          if (vWall > 0.5 && vUvW.y > 1.2) {
            vec2 cellSize = vec2(4.4, 3.5);
            vec2 cell = floor(vec2(vUvW.x / cellSize.x, vUvW.y / cellSize.y));
@@ -274,7 +293,7 @@ export async function createScene(canvas) {
            float warm = 0.75 + hbHash(cell + 19.0) * 0.45;
            totalEmissiveRadiance += win * lit
              * vec3(1.0, 0.72, 0.42) * warm
-             * (0.22 + uNight * 1.5);
+             * (0.22 + uNight * 1.5) * (1.0 - edgeFade);
            // unlit glass slightly darker than facade
            diffuseColor.rgb *= 1.0 - win * (1.0 - lit) * (0.10 - uNight * 0.03);
          }
@@ -288,6 +307,9 @@ export async function createScene(canvas) {
   const cityGeo = buildBuildings(buildings);
   canvas.dataset.roofTris = String(cityGeo.userData.roofTris);
   canvas.dataset.roofFallbacks = String(cityGeo.userData.roofFallbacks);
+  canvas.dataset.buildings = String(buildings.length);
+  canvas.dataset.triangles = String(
+    cityGeo.attributes.position.count / 3);
   const city = new THREE.Mesh(cityGeo, cityMat);
   city.castShadow = true;
   city.receiveShadow = true;
@@ -305,11 +327,32 @@ export async function createScene(canvas) {
   }
   const gtex = new THREE.CanvasTexture(gc);
   gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping;
-  gtex.repeat.set(110, 110);
+  gtex.repeat.set(230, 230);
   gtex.colorSpace = THREE.SRGBColorSpace;
+  const groundMat = new THREE.MeshLambertMaterial(
+    { map: gtex, emissive: 0x1d1610 });
+  groundMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFadeColor = horizonFade;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>",
+        "#include <common>\nvarying vec3 vWorldPos;")
+      .replace("#include <worldpos_vertex>",
+        `#include <worldpos_vertex>
+         vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>",
+        `#include <common>
+         varying vec3 vWorldPos; uniform vec3 uFadeColor;`)
+      .replace("#include <map_fragment>",
+        `#include <map_fragment>
+         // 遠方の地面は地平線の色へ溶かし、円盤の縁を見せない
+         // （霧「なし」でも硬い境界が出ない）
+         float fadeD = length(vWorldPos.xz);
+         diffuseColor.rgb = mix(diffuseColor.rgb, uFadeColor,
+                                smoothstep(1100.0, 2600.0, fadeD));`);
+  };
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(2400, 48),
-    new THREE.MeshLambertMaterial({ map: gtex, emissive: 0x1d1610 }));
+    new THREE.CircleGeometry(5200, 64), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -2.6;
   ground.receiveShadow = false;
@@ -331,16 +374,18 @@ export async function createScene(canvas) {
   controls.minDistance = 55;
   controls.maxDistance = 950;
   controls.maxPolarAngle = 1.53;   // ほぼ水平まで（地下へ行かない）
-  controls.minPolarAngle = 0.12;
+  controls.minPolarAngle = 0.45;
   controls.screenSpacePanning = false;
   controls.update();
 
   let nightTarget = 0, nightT = 0;
+  let fogTarget = { ...FOG_LEVELS.standard };
   const tmpC = new THREE.Color();
   function applyNight(t) {
     skyUniforms.uNight.value = t;
     nightUniform.value = t;
     scene.fog.color.copy(tmpC.copy(DUSK.fog).lerp(NIGHT.fog, t));
+    horizonFade.value.copy(tmpC.copy(FADE_DUSK).lerp(FADE_NIGHT, t));
     sun.color.copy(tmpC.copy(DUSK.sun).lerp(NIGHT.sun, t));
     sun.intensity = THREE.MathUtils.lerp(DUSK.sunI, NIGHT.sunI, t);
     hemi.color.copy(tmpC.copy(DUSK.hemiSky).lerp(NIGHT.hemiSky, t));
@@ -368,10 +413,15 @@ export async function createScene(canvas) {
     const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     nightT += (nightTarget - nightT) * Math.min(1, dt * 1.6);
     if (Math.abs(nightTarget - nightT) > 0.0005 || nightT > 0) applyNight(nightT);
+    const fk = Math.min(1, dt * 3.2);
+    scene.fog.near = Math.exp(THREE.MathUtils.lerp(
+      Math.log(scene.fog.near), Math.log(fogTarget.near), fk));
+    scene.fog.far = Math.exp(THREE.MathUtils.lerp(
+      Math.log(scene.fog.far), Math.log(fogTarget.far), fk));
     controls.update();
     // keep the bird over the south side, above rooftops-ish, city not lost
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -480, 480);
-    controls.target.z = THREE.MathUtils.clamp(controls.target.z, -420, 720);
+    controls.target.z = THREE.MathUtils.clamp(controls.target.z, -420, 560);
     controls.target.y = THREE.MathUtils.clamp(controls.target.y, 4, 90);
     if (camera.position.y < 14) camera.position.y = 14;
     renderer.render(scene, camera);
@@ -381,6 +431,9 @@ export async function createScene(canvas) {
   return {
     buildingCount: buildings.length,
     setNight(v) { nightTarget = v ? 1 : 0; },
+    setFog(level) {
+      if (FOG_LEVELS[level]) fogTarget = { ...FOG_LEVELS[level] };
+    },
     reset() {
       camera.position.copy(HOME.cam);
       controls.target.copy(HOME.target);
